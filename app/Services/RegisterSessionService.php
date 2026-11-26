@@ -63,42 +63,36 @@ class RegisterSessionService
 
                 $amount = (float) $payment->amount_paid;
 
-                $method = strtolower(
-                    trim(
-                        $payment->paymentMethod?->name
-                        ?? $sale->sale_type
-                        ?? ''
-                    )
-                );
+                $paymentMethod = $payment->paymentMethod;
 
-                if (
-                    str_contains($method, 'cash')
-                ) {
+                if ($paymentMethod?->is_cash) {
                     $cash += $amount;
 
-                } elseif (
-                    str_contains($method, 'card')
-                ) {
-                    $card += $amount;
+                } else {
+                    $method = strtolower(
+                        trim($paymentMethod?->name ?? '')
+                    );
 
-                } elseif (
-                    str_contains($method, 'mobile')
-                    || str_contains($method, 'mpesa')
-                    || str_contains($method, 'ecocash')
-                    || str_contains($method, 'wallet')
-                ) {
-                    $mobile += $amount;
+                    if (str_contains($method, 'card')) {
+                        $card += $amount;
 
-                } elseif (
-                    str_contains($method, 'bank')
-                    || str_contains($method, 'transfer')
-                ) {
-                    $bank += $amount;
+                    } elseif (
+                        str_contains($method, 'mobile')
+                        || str_contains($method, 'mpesa')
+                        || str_contains($method, 'ecocash')
+                        || str_contains($method, 'wallet')
+                    ) {
+                        $mobile += $amount;
 
-                } elseif (
-                    str_contains($method, 'credit')
-                ) {
-                    $credit += $amount;
+                    } elseif (
+                        str_contains($method, 'bank')
+                        || str_contains($method, 'transfer')
+                    ) {
+                        $bank += $amount;
+
+                    } elseif (str_contains($method, 'credit')) {
+                        $credit += $amount;
+                    }
                 }
             }
 

@@ -104,102 +104,60 @@ class SalesService
         }
     }
 
+    
     public function processSale(
         array $cart,
         int $customerId,
-        int $paymentMethodId,
-        float $amountReceived,
+        array $payments,
         User $cashier
     ): Sale {
 
         return DB::transaction(function () use (
             $cart,
             $customerId,
-            $paymentMethodId,
-            $amountReceived,
+            $payments,
             $cashier
         ) {
 
-            /*
-            |--------------------------------------------------------------------------
-            | Stage 1: Create Sale
-            |--------------------------------------------------------------------------
-            */
-
+            // Stage 1: Create the sale with its calculated total.
             $sale = $this->createSale(
                 cart: $cart,
                 customerId: $customerId,
-                amountReceived: $amountReceived,
                 cashier: $cashier,
             );
 
-            /*
-            |--------------------------------------------------------------------------
-            | Stage 2: Create Sale Items
-            |--------------------------------------------------------------------------
-            */
-
+            // Stage 2: Create sale items.
             $this->createSaleItems(
                 sale: $sale,
                 cart: $cart,
             );
 
-            /*
-            |--------------------------------------------------------------------------
-            | Stage 3: Update Inventory
-            |--------------------------------------------------------------------------
-            */
-
+            // Stage 3: Update inventory.
             $this->updateInventory(
                 sale: $sale,
                 cart: $cart,
                 cashier: $cashier,
             );
 
-            /*
-            |--------------------------------------------------------------------------
-            | Stage 4: Record Payment
-            |--------------------------------------------------------------------------
-            */
-
-            $this->paymentService->recordPayment(
-
+            // Stage 4: Record all payment allocations.
+            $this->paymentService->recordPayments(
                 sale: $sale,
-
-                paymentMethodId: $paymentMethodId,
-
-                amountReceived: $amountReceived,
-
-                referenceNumber: $sale->reference_number ?? null,
-
-                authorizationCode: $sale->provider ?? null,
-
+                payments: $payments,
                 cashier: $cashier,
-
             );
 
-            /*
-            |--------------------------------------------------------------------------
-            | Stage 5: Record Session
-            |--------------------------------------------------------------------------
-            */
-
+            // Stage 5: Record the sale against the register session.
             app(RegisterSessionService::class)->recordSale($sale);
-
-            /*
-            |--------------------------------------------------------------------------
-            | Return Fresh Sale With Relationships
-            |--------------------------------------------------------------------------
-            */
 
             return $sale->fresh([
                 'customer',
                 'items.product',
                 'payments.paymentMethod',
+                'lekukaReceipt',
             ]);
-
         });
     }
+
 
     public function getRegisteredDeviceForBranch(int $branchId): LekukaDevice
     {
@@ -212,7 +170,6 @@ class SalesService
     protected function createSale(
         array $cart,
         int $customerId,
-        float $amountReceived,
         User $cashier,
     ): Sale {
 
@@ -295,19 +252,19 @@ class SalesService
 
             'total' => $total,
 
-            'amount_paid' => $amountReceived,
+            'amount_paid' => 0,
 
-            'change' => round($amountReceived - $total, 2),
+            'change' => 0,
 
             'sale_type' => 'Cash',
 
-            'status' => 'Completed',
+            'status' => 'draft',
 
             'submitted_to_lekuka' => false,
 
             'remarks' => null,
 
-            'completed_at' => now(),
+            'completed_at' => null,
 
         ]);
     }

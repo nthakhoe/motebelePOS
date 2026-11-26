@@ -50,35 +50,6 @@ Route::middleware(['auth'])
         ]);
 
     })->name('restaurant.orders.preliminary-bill');
-/*Route::middleware(['auth'])
-    ->get('/restaurant/orders/{order}/preliminary-bill', function (int $order) {
-
-        $user = Auth::user();
-
-        $restaurantOrder = RestaurantOrder::query()
-            ->where('id', $order)
-            ->where('company_id', $user->company_id)
-            ->where('branch_id', $user->branch_id)
-            ->where('status', RestaurantOrder::STATUS_BILL_REQUESTED)
-            ->with([
-                'company',
-                'branch',
-                'table.area',
-                'waiter',
-                'items',
-            ])
-            ->firstOrFail();
-
-        return view(
-            'restaurant.print.preliminary-bill',
-            [
-                'order' => $restaurantOrder,
-                'company' => $restaurantOrder->company,
-                'branch' => $restaurantOrder->branch,
-            ]
-        );
-
-    })->name('restaurant.orders.preliminary-bill');*/
 
 Route::middleware(['auth'])->group(function () {
 

@@ -30,7 +30,8 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\DatePicker;
-
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Forms\Components\Repeater;
 
 class POS extends Page implements HasActions
 {
@@ -364,7 +365,7 @@ class POS extends Page implements HasActions
 
             ->modalHeading('Select Customer')
 
-            ->modalWidth('3xl')
+            ->modalWidth('2xl')
 
             ->form([
 
@@ -400,110 +401,218 @@ class POS extends Page implements HasActions
     public function checkoutAction(): Action
     {
         return Action::make('checkout')
-
             ->label('Checkout')
-
             ->icon('heroicon-o-credit-card')
-
             ->color('success')
-
             ->modalHeading('Checkout')
-
             ->modalWidth('2xl')
-
             ->form([
 
                 Forms\Components\Placeholder::make('amount_due')
                     ->label('Amount Due')
                     ->content(fn () => 'M ' . number_format($this->total, 2)),
 
-                Forms\Components\Select::make('payment_method_id')
-                    ->label('Payment Method')
-                    ->options(
-                        PaymentMethod::where('is_active', true)
-                            ->pluck('name', 'id')
-                    )
-                    ->required(),
+                Repeater::make('payments')
+                    ->label('Payment Breakdown')
+                    ->schema([
 
-                Forms\Components\TextInput::make('amount_received')
-                    ->label('Amount Received')
-                    ->numeric()
-                    ->default($this->total)
-                    ->required()
-                    ->live(),
+                        Forms\Components\Select::make('payment_method_id')
+                            ->label('Payment Method')
+                            ->options(
+                                PaymentMethod::where('is_active', true)
+                                    ->orderBy('sort_order')
+                                    ->pluck('name', 'id')
+                            )
+                            ->required()
+                            ->searchable()
+                            ->live()
+                            ->columnSpan(1),
+
+                        Forms\Components\TextInput::make('amount_paid')
+                            ->label('Amount Allocated')
+                            ->numeric()
+                            ->prefix('M')
+                            ->required()
+                            ->minValue(0.01)
+                            ->live()
+                            ->columnSpan(1),
+
+                        Forms\Components\TextInput::make('amount_received')
+                            ->label('Cash Received')
+                            ->numeric()
+                            ->prefix('M')
+                            ->minValue(0)
+                            ->visible(function (Get $get): bool {
+                                $method = PaymentMethod::find(
+                                    $get('payment_method_id')
+                                );
+
+                                return (bool) ($method?->is_cash ?? false);
+                            })
+                            ->columnSpan(1),
+
+                        Forms\Components\TextInput::make('reference_number')
+                            ->label('Reference Number')
+                            ->visible(function (Get $get): bool {
+                                $method = PaymentMethod::find(
+                                    $get('payment_method_id')
+                                );
+
+                                return (bool) ($method?->requires_reference ?? false);
+                            })
+                            ->required(function (Get $get): bool {
+                                $method = PaymentMethod::find(
+                                    $get('payment_method_id')
+                                );
+
+                                return (bool) ($method?->requires_reference ?? false);
+                            })
+                            ->columnSpan(1),
+
+                    ])
+                    ->columns(2)
+                    ->default([
+                        [
+                            'amount_paid' => number_format($this->total, 2, '.', ''),
+                        ],
+                    ])
+                    ->minItems(1)
+                    ->addActionLabel('Add another payment method')
+                    ->reorderable(false)
+                    ->columnSpanFull(),
 
             ])
+            ->action(function (array $data): void {
 
-            ->action(function (array $data) {
-
-                $amountReceived = (float) $data['amount_received'];
-
-                if ($amountReceived < $this->total) {
-
-                    \Filament\Notifications\Notification::make()
-                        ->title('Amount received is less than the amount due.')
+                if (empty($this->cart)) {
+                    Notification::make()
+                        ->title('Your cart is empty.')
                         ->danger()
                         ->send();
 
                     return;
                 }
 
-                $change = $amountReceived - $this->total;
+                try {
 
-                $sale = app(SalesService::class)->processSale(
+                    $payments = collect($data['payments'] ?? [])
+                        ->map(function (array $payment): array {
 
-                    cart: $this->cart,
+                            $amountAllocated = round(
+                                (float) ($payment['amount_paid'] ?? 0),
+                                2
+                            );
 
-                    customerId: $this->customerId,
+                            return [
+                                'payment_method_id' => (int) $payment['payment_method_id'],
+                                'amount_paid' => $amountAllocated,
 
-                    paymentMethodId: $data['payment_method_id'],
+                                // Only cash payments use the received amount.
+                                // If omitted, exact cash will be assumed.
+                                'amount_received' => filled($payment['amount_received'] ?? null)
+                                    ? (float) $payment['amount_received']
+                                    : $amountAllocated,
 
-                    amountReceived: (float) $data['amount_received'],
+                                'reference_number' => $payment['reference_number'] ?? null,
+                            ];
 
-                    cashier: auth()->user(),
+                        })
+                        ->values()
+                        ->all();
 
-                );
+                    $sale = app(SalesService::class)->processSale(
 
-                /*try {
+                        cart: $this->cart,
 
-                    $device = LekukaDevice::where('registered', 1)->firstOrFail();
+                        customerId: $this->customerId,
 
-                    $sale = app(ReceiptService::class)->submit($sale, $device);
+                        payments: $payments,
+
+                        cashier: auth()->user(),
+
+                    );
+
+                    /*
+                    |--------------------------------------------------------------------------
+                    | Lekuka Fiscalisation
+                    |--------------------------------------------------------------------------
+                    | Intentionally left commented out during manual testing.
+                    */
+
+                    /*try {
+
+                        $device = LekukaDevice::where('registered', 1)->firstOrFail();
+
+                        $sale = app(ReceiptService::class)->submit($sale, $device);
+
+                    } catch (\Throwable $e) {
+
+                        report($e);
+
+                        Notification::make()
+                            ->danger()
+                            ->title('Fiscalisation Failed')
+                            ->body($e->getMessage())
+                            ->persistent()
+                            ->send();
+
+                    }*/
+
+                    $this->completedSale = [
+                        'id'          => $sale->id,
+                        'sale_number' => $sale->sale_number,
+                        'receipt_no'  => $sale->lekukaReceipt?->receipt_number,
+                        'total'       => (float) $sale->total,
+                        'paid'        => (float) $sale->amount_paid,
+                        'change'      => (float) $sale->change,
+                    ];
+
+                    $this->clearCart();
+
+                    $this->showSaleCompletedModal = true;
+
+                } catch (\InvalidArgumentException $e) {
+
+                    Notification::make()
+                        ->title('Payment validation failed')
+                        ->body($e->getMessage())
+                        ->danger()
+                        ->persistent()
+                        ->send();
 
                 } catch (\Throwable $e) {
 
                     report($e);
 
                     Notification::make()
+                        ->title('Unable to complete sale')
+                        ->body('An unexpected error occurred while processing the sale.')
                         ->danger()
-                        ->title('Fiscalisation Failed')
-                        ->body($e->getMessage())
                         ->persistent()
                         ->send();
 
-                }*/
-
-                $this->completedSale = [
-                    'id'          => $sale->id,
-                    'sale_number' => $sale->sale_number,
-                    'receipt_no'  => $sale->lekukaReceipt?->receipt_number,
-                    'total'       => $sale->total,
-                    'paid'        => $amountReceived,
-                    'change'      => $change,
-                ];
-
-                $this->clearCart();
-
-                $this->showSaleCompletedModal = true;
+                }
 
             });
     }
 
     public function printReceipt()
     {
+        $saleId = data_get($this->completedSale, 'id');
+
+        if (! $saleId) {
+            Notification::make()
+                ->title('Receipt unavailable')
+                ->body('The completed sale ID could not be found.')
+                ->danger()
+                ->send();
+
+            return;
+        }
+
         return redirect()->route(
             'cashier.sales.receipt',
-            $this->completedSale
+            ['sale' => $saleId]
         );
     }
 
@@ -513,12 +622,9 @@ class POS extends Page implements HasActions
 
         $this->completedSale = [];
 
-        $this->changeDue = 0;
-
         $this->search = '';
         $this->barcode = '';
 
-        // Optional: place cursor back in the barcode/search field
         $this->dispatch('focus-barcode');
     }
 

@@ -94,14 +94,22 @@
 
         }
 
-        img{
-
-            max-width:140px;
-
+        .qr-image{
+            width:38mm;
+            max-width:38mm;
+            height:auto;
             display:block;
+            margin:8px auto;
+        }
 
-            margin:auto;
+        .qr-url{
+            font-size:9px;
+            overflow-wrap:anywhere;
+            word-break:break-all;
+        }
 
+        .verification-code{
+            letter-spacing:1px;
         }
 
     </style>
@@ -424,30 +432,32 @@ PAYMENT
 
 <div class="line"></div>
 
-@if($receipt['lekuka']['verification_code'])
+@if($receipt['lekuka']['status'] === 'SUBMITTED' && $receipt['lekuka']['qr_value'])
 
-<div class="center">
-
-Verification Code
-
-</div>
+<div class="line"></div>
 
 <div class="center bold">
-
-{{ $receipt['lekuka']['verification_code'] }}
-
+    RECEIPT VERIFICATION
 </div>
 
+@if($receipt['lekuka']['qr_image'])
+<img class="qr-image" src="{{ $receipt['lekuka']['qr_image'] }}" alt="Lekuka receipt QR code">
 @endif
 
-@if($receipt['lekuka']['qr_code'])
+<div class="center">
+    Verification Code
+</div>
 
-<br>
+<div class="center bold verification-code">
+    {{ $receipt['lekuka']['verification_code'] }}
+</div>
 
 <div class="center">
+    You can verify this receipt at:
+</div>
 
-<img src="{{ $receipt['lekuka']['qr_code'] }}" alt="QR Code">
-
+<div class="center qr-url">
+    {{ $receipt['lekuka']['qr_url'] }}
 </div>
 
 @endif

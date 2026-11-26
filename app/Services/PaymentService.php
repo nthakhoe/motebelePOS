@@ -2,94 +2,135 @@
 
 namespace App\Services;
 
+use App\Models\Payment;
 use App\Models\PaymentMethod;
 use App\Models\Sale;
-use App\Models\Payment;
 use App\Models\User;
-use Exception;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 class PaymentService
 {
-    public function recordPayment(
+    /**
+     * Record multiple payment allocations for a sale.
+     *
+     * Each entry:
+     * payment_method_id
+     * amount_paid       - amount allocated to the sale
+     * amount_received   - amount physically received (cash only)
+     * reference_number  - optional
+     * authorization_code - optional
+     * remarks           - optional
+     */
+    public function recordPayments(
         Sale $sale,
-        int $paymentMethodId,
-        float $amountReceived,
-        User $cashier,
-        ?string $referenceNumber = null,
-        ?string $authorizationCode = null,
-        ?string $remarks = null,
-    ): Payment {
-
-        return DB::transaction(function () use (
-            $sale,
-            $paymentMethodId,
-            $amountReceived,
-            $cashier,
-            $referenceNumber,
-            $authorizationCode,
-            $remarks
-        ) {
-
-            $paymentMethod = PaymentMethod::findOrFail($paymentMethodId);
-
-            if ($amountReceived < $sale->total) {
-                throw new Exception(
-                    'Amount received is less than the sale total.'
+        array $payments,
+        User $cashier
+    ): array {
+        return DB::transaction(function () use ($sale, $payments, $cashier) {
+            if (empty($payments)) {
+                throw new InvalidArgumentException(
+                    'At least one payment method is required.'
                 );
             }
 
-            $change = $amountReceived - $sale->total;
+            $totalAllocated = 0;
+            $totalChange = 0;
+            $recordedPayments = [];
 
-            $payment = Payment::create([
+            foreach ($payments as $entry) {
+                $method = PaymentMethod::query()
+                    ->where('is_active', true)
+                    ->where(function ($query) use ($cashier) {
+                        $query->whereNull('company_id')
+                            ->orWhere('company_id', $cashier->company_id);
+                    })
+                    ->findOrFail($entry['payment_method_id']);
 
-                'company_id'         => $sale->company_id,
+                $allocated = round((float) ($entry['amount_paid'] ?? 0), 2);
 
-                'branch_id'          => $sale->branch_id,
+                if ($allocated <= 0) {
+                    throw new InvalidArgumentException(
+                        'Each payment allocation must be greater than zero.'
+                    );
+                }
 
-                'sale_id'            => $sale->id,
+                $received = $method->is_cash
+                    ? round((float) ($entry['amount_received'] ?? 0), 2)
+                    : $allocated;
 
-                'payment_method_id'  => $paymentMethod->id,
+                if ($method->is_cash && $received < $allocated) {
+                    throw new InvalidArgumentException(
+                        'Cash received cannot be less than the cash allocation.'
+                    );
+                }
 
-                'user_id'            => $cashier->id,
+                if (! $method->is_cash && $received != $allocated) {
+                    throw new InvalidArgumentException(
+                        'Non-cash payments cannot generate change.'
+                    );
+                }
 
-                'amount_due'         => $sale->total,
+                if (
+                    $method->requires_reference
+                    && empty($entry['reference_number'])
+                ) {
+                    throw new InvalidArgumentException(
+                        "A reference number is required for {$method->name}."
+                    );
+                }
 
-                'amount_received'    => $amountReceived,
+                $change = $method->is_cash
+                    ? round($received - $allocated, 2)
+                    : 0;
 
-                'amount_paid'        => $sale->total,
+                $recordedPayments[] = Payment::create([
+                    'company_id' => $sale->company_id,
+                    'branch_id' => $sale->branch_id,
+                    'sale_id' => $sale->id,
+                    'payment_method_id' => $method->id,
+                    'user_id' => $cashier->id,
+                    'amount_due' => $allocated,
+                    'amount_received' => $received,
+                    'amount_paid' => $allocated,
+                    'change_amount' => $change,
+                    'reference_number' => $entry['reference_number'] ?? null,
+                    'authorization_code' => $entry['authorization_code'] ?? null,
+                    'status' => 'completed',
+                    'payment_date' => now(),
+                    'remarks' => $entry['remarks'] ?? null,
+                ]);
 
-                'change_amount'      => $change,
+                $totalAllocated += $allocated;
+                $totalChange += $change;
+            }
 
-                'reference_number'   => $referenceNumber,
+            $totalAllocated = round($totalAllocated, 2);
+            $totalChange = round($totalChange, 2);
+            $saleTotal = round((float) $sale->total, 2);
 
-                'authorization_code' => $authorizationCode,
+            if ($totalAllocated > $saleTotal) {
+                throw new InvalidArgumentException(
+                    'Payment allocations exceed the sale total.'
+                );
+            }
 
-                'status'             => 'Completed',
-
-                'payment_date'       => now(),
-
-                'remarks'            => $remarks,
-
-            ]);
+            if ($totalAllocated < $saleTotal) {
+                throw new InvalidArgumentException(
+                    'Payment allocations do not cover the full sale total.'
+                );
+            }
 
             $sale->update([
-
-                'amount_paid'       => $sale->total,
-
-                'change'            => $change,
-
-                'status'            => 'Completed',
-
-                'completed_at'      => now(),
-
-                'payment_method_id' => $paymentMethod->id,
-
+                'amount_paid' => $totalAllocated,
+                'change' => $totalChange,
+                'status' => 'completed',
+                'completed_at' => now(),
             ]);
 
-            return $payment->load('paymentMethod');
-
+            return collect($recordedPayments)
+                ->map(fn ($payment) => $payment->load('paymentMethod'))
+                ->all();
         });
-
     }
 }
