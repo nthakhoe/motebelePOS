@@ -94,12 +94,13 @@
 
         }
 
-        .qr-image{
-            width:38mm;
-            max-width:38mm;
-            height:auto;
-            display:block;
-            margin:8px auto;
+        .qr-image {
+            display: block;
+            width: 160px;
+            height: 160px;
+            max-width: 100%;
+            object-fit: contain;
+            margin: 10px auto;
         }
 
         .qr-url{
@@ -443,6 +444,7 @@ PAYMENT
 @if($receipt['lekuka']['qr_image'])
 <img class="qr-image" src="{{ $receipt['lekuka']['qr_image'] }}" alt="Lekuka receipt QR code">
 @endif
+
 
 <div class="center">
     Verification Code

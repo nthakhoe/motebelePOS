@@ -208,6 +208,7 @@ class LekukaClient
         ->withHeaders([
             'DeviceModelName' => config('lekuka.device_model'),
             'DeviceModelVersionNo' => config('lekuka.device_model_version'),
+            'DeviceModelVersion' => $version,
         ]);
     }
 
@@ -225,11 +226,17 @@ class LekukaClient
 
         $model = preg_replace('/[\r\n]+/', '', trim($device->device_model));
         $version = preg_replace('/[\r\n]+/', '', trim($device->device_model_version));
+        logger()->info('Lekuka Register Request Headers', [
+            'DeviceModelName' => $model,
+            'DeviceModelVersionNo' => $version,
+            'DeviceModelVersion' => $version,
+        ]);
         $response = Http::baseUrl(config('lekuka.base_url'))
             ->acceptJson()
             ->withHeaders([
                 'DeviceModelName' => $model,
                 'DeviceModelVersionNo' => $version,
+                'DeviceModelVersion' => $version,
             ])
             ->post(
                 "/Public/v1/{$device->device_id}/RegisterDevice",
@@ -289,6 +296,7 @@ class LekukaClient
             ->withHeaders([
                 'DeviceModelName' => $deviceModelName,
                 'DeviceModelVersionNo' => $deviceModelVersion,
+                'DeviceModelVersion' => $version,
             ])
             ->post(
                 "/Public/v1/{$deviceId}/VerifyTaxpayerInformation",

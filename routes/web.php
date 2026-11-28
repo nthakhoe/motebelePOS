@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 use App\Models\Sale;
 use App\Services\ReceiptPrinter;
 use App\Http\Controllers\Cashier\SaleReceiptController;
+use App\Http\Controllers\Cashier\QuotationPdfController;
 use App\Models\RestaurantOrder;
 use Illuminate\Support\Facades\Auth;
 
@@ -51,6 +52,12 @@ Route::middleware(['auth'])
 
     })->name('restaurant.orders.preliminary-bill');
 
+// The controller independently scopes the quotation to the signed-in user's company.
+Route::middleware(['web', 'auth'])
+    ->get('/cashier/quotations/{quotation}/pdf', QuotationPdfController::class)
+    ->whereNumber('quotation')
+    ->name('cashier.quotations.pdf');
+
 Route::middleware(['auth'])->group(function () {
 
     Route::get(
@@ -58,13 +65,20 @@ Route::middleware(['auth'])->group(function () {
         SaleReceiptController::class
     )->name('cashier.sales.receipt');
 
-});
+    Route::get('/test-receipt/{sale}', function (
+        Sale $sale,
+        ReceiptPrinter $printer
+    ) {
+        abort_unless(
+            $sale->lekukaReceipt?->status === 'SUBMITTED',
+            404
+        );
 
-Route::get('/test-receipt/{sale}', function (Sale $sale, ReceiptPrinter $printer) {
+        $receipt = $printer->build($sale);
 
-    $receipt = $printer->build($sale);
+        return view('receipts.thermal', compact('receipt'));
 
-    return view('receipts.thermal', compact('receipt'));
+    })->name('cashier.sales.test-receipt');
 
 });
 
