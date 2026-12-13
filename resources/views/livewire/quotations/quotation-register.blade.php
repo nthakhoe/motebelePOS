@@ -143,6 +143,18 @@
                                 @if (in_array($quotation->status, ['approved','sent'], true) && ! $isExpired)
                                     <button type="button" wire:click="openAcceptanceForm({{ $quotation->id }})" class="qr-link qr-link-success">Mark accepted</button>
                                 @endif
+                                @if ($quotation->status === 'accepted')
+                                    @if ($quotation->converted_sale_id)
+                                        <span class="qr-muted">Sale: {{ $quotation->convertedSale?->sale_number ?? ('#' . $quotation->converted_sale_id) }}</span>
+                                    @else
+                                        <button
+                                            type="button"
+                                            wire:click="convertAcceptedQuotation({{ $quotation->id }})"
+                                            wire:confirm="Convert this accepted quotation into one draft sale? No stock will be deducted and no payment or Lekuka receipt will be created."
+                                            class="qr-link qr-link-success"
+                                        >Convert to Sale</button>
+                                    @endif
+                                @endif
                             </div>
                             @if ($quotation->status === 'accepted')
                                 <div class="qr-muted">Accepted {{ $quotation->accepted_at?->format('d/m/Y H:i') }}</div>

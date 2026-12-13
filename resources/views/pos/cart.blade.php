@@ -143,9 +143,12 @@
 
             {{ $this->checkoutAction }}
 
+            {{ $this->laybyAction }}
+
             <button class="btn-clear" wire:click="clearCart">
                 <i class="fas fa-trash"></i> Clear
             </button>
+
         </div>
 
     </div>

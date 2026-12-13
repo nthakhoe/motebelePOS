@@ -3,6 +3,7 @@
 namespace App\Livewire\Quotations;
 
 use App\Models\Quotation;
+use App\Services\QuotationConversionService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Livewire\Component;
@@ -45,7 +46,7 @@ class QuotationRegister extends Component
 
         return Quotation::query()
             ->where('company_id', $user->company_id)
-            ->with(['customer', 'creator', 'items']);
+            ->with(['customer', 'creator', 'items', 'convertedSale']);
     }
 
     public function getRowsProperty()
@@ -167,6 +168,27 @@ class QuotationRegister extends Component
         $this->showAcceptanceForm = false;
         $this->acceptanceQuotationId = null;
         session()->flash('success', 'Quotation marked as accepted. It is now ready for the sales conversion step.');
+    }
+
+    public function convertAcceptedQuotation(int $quotationId): void
+    {
+        $quotation = $this->companyQuery()->findOrFail($quotationId);
+
+        if ($quotation->status === 'converted' && $quotation->converted_sale_id) {
+            session()->flash('success', 'This quotation has already been converted to sale ' . $quotation->convertedSale?->sale_number . '.');
+            return;
+        }
+
+        if ($quotation->status !== 'accepted') {
+            throw ValidationException::withMessages([
+                'quotation' => 'Only accepted quotations can be converted into sales.',
+            ]);
+        }
+
+        $sale = app(QuotationConversionService::class)->convert($quotation, Auth::user());
+
+        $this->dispatch('quotation-register-updated');
+        session()->flash('success', 'Quotation converted successfully. Sale number: ' . $sale->sale_number . '. No stock was deducted and no payment or Lekuka receipt was created.');
     }
 
     public function cancelAcceptance(): void

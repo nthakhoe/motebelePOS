@@ -177,14 +177,13 @@ class RegisterSessionService
         Sale $sale,
         float $refundAmount,
         int $userId
-    ): void {
+    ): RegisterSession {
 
-        DB::transaction(function () use (
+        return DB::transaction(function () use (
             $sale,
             $refundAmount,
             $userId
         ) {
-
             $session = RegisterSession::query()
                 ->where('user_id', $userId)
                 ->where('company_id', $sale->company_id)
@@ -199,21 +198,10 @@ class RegisterSessionService
                 );
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | Refund
-            |--------------------------------------------------------------------------
-            */
+            $session->increment('refund_total', $refundAmount);
+            $session->increment('refund_count', 1);
 
-            $session->increment(
-                'refund_total',
-                $refundAmount
-            );
-
-            $session->increment(
-                'refund_count',
-                1
-            );
+            return $session->fresh();
         });
     }
 }

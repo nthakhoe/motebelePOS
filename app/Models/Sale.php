@@ -39,6 +39,11 @@ class Sale extends Model
         'qr_code',
 
         'remarks',
+        'collected_at',
+        'collected_by',
+        'cancellation_reason',
+        'cancelled_at',
+        'cancelled_by',
 
         'completed_at',
     ];
@@ -55,6 +60,8 @@ class Sale extends Model
         'submitted_to_lekuka' => 'boolean',
 
         'completed_at' => 'datetime',
+        'collected_at' => 'datetime',
+        'cancelled_at' => 'datetime',
     ];
 
     /*
@@ -62,6 +69,15 @@ class Sale extends Model
     | Relationships
     |--------------------------------------------------------------------------
     */
+    public function cancelledBy()
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
+    }
+    
+    public function collectedBy()
+    {
+        return $this->belongsTo(User::class, 'collected_by');
+    }
     public function refunds(): HasMany
     {
         return $this->hasMany(Refund::class);

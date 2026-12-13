@@ -26,14 +26,14 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\Select;
-
+use Filament\Notifications\Notification;
 use Filament\Tables\Table;
 use Filament\Tables;
-
+use App\Services\Lekuka\ReceiptService;
 use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Columns\IconColumn;
-
+use App\Models\LekukaDevice;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -364,6 +364,73 @@ class SaleResource extends Resource
                             'record' => $record,
                         ])
                     ),
+
+                Action::make('issue_to_lekuka')
+                    ->label('Issue Sale & Submit to Lekuka')
+                    ->icon('heroicon-o-paper-airplane')
+                    ->color('success')
+                    ->requiresConfirmation()
+                    ->modalHeading('Issue sale and submit to Lekuka?')
+                    ->modalDescription(
+                        'The full sale value will be submitted to Lekuka once, with the payment type recorded as Credit. ' .
+                        'This does not record a local payment or change the customer balance. Subsequent deposits and instalments stay in Motebele POS.'
+                    )
+                    ->modalSubmitActionLabel('Issue and submit')
+                    ->visible(fn (Sale $record): bool =>
+                        $record->status === 'draft' && ! $record->submitted_to_lekuka
+                    )
+                    ->action(function (Sale $record): void {
+                        try {
+                            if ($record->submitted_to_lekuka) {
+                                Notification::make()
+                                    ->info()
+                                    ->title('Already submitted')
+                                    ->body('This sale has already been submitted to Lekuka.')
+                                    ->send();
+
+                                return;
+                            }
+
+                            $device = LekukaDevice::query()
+                                ->where('company_id', $record->company_id)
+                                ->where('branch_id', $record->branch_id)
+                                ->where('registered', true)
+                                ->first();
+
+                            if (! $device) {
+                                throw new \RuntimeException(
+                                    'No registered Lekuka device is configured for this sale branch.'
+                                );
+                            }
+
+                            app(ReceiptService::class)->submit(
+                                sale: $record,
+                                device: $device,
+                            );
+
+                            $record->refresh();
+
+                            Notification::make()
+                                ->success()
+                                ->title('Sale submitted to Lekuka')
+                                ->body(
+                                    $record->submitted_to_lekuka
+                                        ? 'The sale was successfully fiscalized. No local payment was created.'
+                                        : 'The submission request was processed. Refresh the sale to confirm its current Lekuka status.'
+                                )
+                                ->send();
+
+                        } catch (Throwable $exception) {
+                            report($exception);
+
+                            Notification::make()
+                                ->danger()
+                                ->title('Lekuka submission was not completed')
+                                ->body($exception->getMessage())
+                                ->persistent()
+                                ->send();
+                        }
+                    }),
 
             ])
 

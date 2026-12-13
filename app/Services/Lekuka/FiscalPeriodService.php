@@ -920,15 +920,13 @@ class FiscalPeriodService
     /**
      * Refresh the locally stored fiscal-day status from Lekuka.
      */
-    public function refresh(
-        LekukaDevice $device
+    /**
+ * Refresh the locally stored fiscal-day status from Lekuka.
+ */
+public function refresh(
+    LekukaDevice $device
     ): ?LekukaFiscalDay {
-
         $status = $this->status($device);
-
-        if (($status['fiscalDayStatus'] ?? null) !== 'FiscalDayOpened') {
-            return $this->current($device);
-        }
 
         return $this->sync(
             device: $device,

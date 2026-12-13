@@ -14,44 +14,33 @@ class Customer extends Model
         'company_id',
         'customer_code',
         'customer_type',
-
         'first_name',
         'last_name',
         'business_name',
-
         'phone',
         'alternative_phone',
         'email',
-
         'tax_number',
         'id_number',
-
         'country',
         'district',
         'city',
         'physical_address',
-
         'credit_limit',
+        'allow_credit',
         'current_balance',
-
         'is_walk_in',
         'is_active',
-
         'notes',
     ];
 
     protected $casts = [
-        'credit_limit'   => 'decimal:2',
-        'current_balance'=> 'decimal:2',
-        'is_walk_in'     => 'boolean',
-        'is_active'      => 'boolean',
+        'credit_limit' => 'decimal:2',
+        'current_balance' => 'decimal:2',
+        'allow_credit' => 'boolean',
+        'is_walk_in' => 'boolean',
+        'is_active' => 'boolean',
     ];
-
-    /*
-    |--------------------------------------------------------------------------
-    | Relationships
-    |--------------------------------------------------------------------------
-    */
 
     public function company()
     {
@@ -63,26 +52,23 @@ class Customer extends Model
         return $this->hasMany(Sale::class);
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | Accessors
-    |--------------------------------------------------------------------------
-    */
-
     public function getFullNameAttribute(): string
     {
         if ($this->customer_type === 'business') {
-            return $this->business_name;
+            return $this->business_name ?? '';
         }
 
-        return trim($this->first_name . ' ' . $this->last_name);
+        return trim(($this->first_name ?? '') . ' ' . ($this->last_name ?? ''));
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | Scopes
-    |--------------------------------------------------------------------------
-    */
+    public function getAvailableCreditAttribute(): float
+    {
+        if (! $this->allow_credit) {
+            return 0.0;
+        }
+
+        return max(0, (float) $this->credit_limit - (float) $this->current_balance);
+    }
 
     public function scopeActive($query)
     {
@@ -97,14 +83,5 @@ class Customer extends Model
     public function scopeRegistered($query)
     {
         return $query->where('is_walk_in', false);
-    }
-
-    protected function fullName(): Attribute
-    {
-        return Attribute::make(
-            get: fn () => $this->customer_type === 'business'
-                ? $this->business_name
-                : trim($this->first_name . ' ' . $this->last_name),
-        );
     }
 }

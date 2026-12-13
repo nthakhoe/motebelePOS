@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use App\Models\RegisterSession;
 
 class Refund extends Model
 {
@@ -54,7 +55,10 @@ class Refund extends Model
 
     public function register(): BelongsTo
     {
-        return $this->belongsTo(Register::class);
+        return $this->belongsTo(
+            RegisterSession::class,
+            'register_id'
+        );
     }
 
     public function items(): HasMany

@@ -159,6 +159,80 @@ class SalesService
     }
 
 
+    /**
+     * Create a POS lay-by sale.
+     *
+     * Full sale value and tax are calculated immediately.
+     * Stock is reserved rather than issued.
+     * Only the actual deposit is recorded locally.
+     */
+    public function createLayby(
+        array $cart,
+        int $customerId,
+        array $payments,
+        User $cashier
+    ): Sale {
+
+        return DB::transaction(function () use (
+            $cart,
+            $customerId,
+            $payments,
+            $cashier
+        ) {
+
+            if (empty($cart)) {
+                throw new \InvalidArgumentException(
+                    'The lay-by cart cannot be empty.'
+                );
+            }
+
+            // Stage 1: Create the full-value lay-by sale.
+            $sale = $this->createSale(
+                cart: $cart,
+                customerId: $customerId,
+                cashier: $cashier,
+                saleType: 'layby',
+            );
+
+            // Stage 2: Create all sale items and tax snapshots.
+            $this->createSaleItems(
+                sale: $sale,
+                cart: $cart,
+            );
+
+            // Stage 3: Reserve stock instead of issuing it.
+            foreach ($cart as $item) {
+
+                $product = Product::findOrFail($item['id']);
+
+                $this->inventoryService->reserveStock(
+                    product: $product,
+                    branchId: $cashier->branch_id,
+                    quantity: (float) $item['quantity'],
+                );
+            }
+
+            // Stage 4: Record the actual initial deposit.
+            $this->paymentService->recordLaybyDeposit(
+                sale: $sale,
+                payments: $payments,
+                cashier: $cashier,
+            );
+
+            // Stage 5: Record the sale against the register session.
+            app(RegisterSessionService::class)->recordSale($sale);
+
+            return $sale->fresh([
+                'customer',
+                'items.product',
+                'payments.paymentMethod',
+                'lekukaReceipt',
+            ]);
+        });
+    }
+
+
+
     public function getRegisteredDeviceForBranch(int $branchId): LekukaDevice
     {
         return LekukaDevice::query()
@@ -171,12 +245,14 @@ class SalesService
         array $cart,
         int $customerId,
         User $cashier,
+        string $saleType = 'cash',
     ): Sale {
 
     $subtotal = 0.00;
     $vat = 0.00;
     $discount = 0.00;
     $total = 0.00;
+    
 
     $discountService = app(\App\Services\DiscountService::class);
     $taxService = app(\App\Services\TaxService::class);
@@ -256,7 +332,7 @@ class SalesService
 
             'change' => 0,
 
-            'sale_type' => 'Cash',
+            'sale_type' => $saleType,
 
             'status' => 'draft',
 

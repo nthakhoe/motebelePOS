@@ -6,6 +6,7 @@ use App\Models\Sale;
 use App\Services\ReceiptPrinter;
 use App\Http\Controllers\Cashier\SaleReceiptController;
 use App\Http\Controllers\Cashier\QuotationPdfController;
+use App\Http\Controllers\Cashier\DeliveryNotePdfController;
 use App\Models\RestaurantOrder;
 use Illuminate\Support\Facades\Auth;
 
@@ -57,6 +58,12 @@ Route::middleware(['web', 'auth'])
     ->get('/cashier/quotations/{quotation}/pdf', QuotationPdfController::class)
     ->whereNumber('quotation')
     ->name('cashier.quotations.pdf');
+
+Route::middleware(['auth'])->prefix('cashier')->name('cashier.')->group(function () {
+    Route::get('/deliveries/{deliveryNote}/pdf/{disposition?}', DeliveryNotePdfController::class)
+        ->whereIn('disposition', ['inline', 'download'])
+        ->name('deliveries.pdf');
+});
 
 Route::middleware(['auth'])->group(function () {
 

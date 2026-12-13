@@ -85,27 +85,38 @@ class ReceiptPayloadBuilder
         |--------------------------------------------------------------------------
         */
 
+        $customer = $sale->customer;
+
+        /*
+         * Lekuka requires buyerRegisterName and buyerTIN together
+         * whenever buyerData is supplied. The Customer model stores
+         * the TIN in `tax_number` (not `tin`).
+         *
+         * Walk-in customers and registered customers without a TIN
+         * are sent without buyerData. Never send a partial buyerData
+         * object or invent a TIN.
+         */
         if (
-            $sale->customer &&
-            $sale->customer->customer_code !== 'WALK-IN'
+            $customer &&
+            ! $customer->is_walk_in &&
+            $customer->customer_code !== 'WALK-IN'
         ) {
+            $buyerTin = trim((string) ($customer->tax_number ?? ''));
+            $buyerRegisterName = trim((string) ($customer->full_name ?? ''));
 
-            $buyerData = [
+            if ($buyerTin !== '') {
+                if ($buyerRegisterName === '') {
+                    throw new \RuntimeException(
+                        "Customer ID {$customer->id} has a TIN but no registered buyer name. "
+                        . "Update the customer record before submitting this sale to Lekuka."
+                    );
+                }
 
-                'buyerRegisterName' => trim(
-                    $sale->customer->first_name . ' ' .
-                    $sale->customer->last_name
-                ),
-            ];
-
-            /*
-             * Only include TIN when one actually exists.
-             */
-            if (!empty($sale->customer->tin)) {
-                $buyerData['buyerTIN'] = $sale->customer->tin;
+                $payload['buyerData'] = [
+                    'buyerRegisterName' => $buyerRegisterName,
+                    'buyerTIN' => $buyerTin,
+                ];
             }
-
-            $payload['buyerData'] = $buyerData;
         }
 
         /*
@@ -236,62 +247,29 @@ class ReceiptPayloadBuilder
         |--------------------------------------------------------------------------
         */
 
-        $completedPayments = $sale->payments->filter(
-            fn ($payment) =>
-                strtolower((string) $payment->status) === 'completed'
-        );
-
-        foreach ($completedPayments as $payment) {
-
-            $methodName = strtolower(
-                trim($payment->paymentMethod?->name ?? '')
-            );
-
-            $moneyTypeCode = match ($methodName) {
-
-                'cash' => 'Cash',
-
-                'card', 'credit card', 'debit card' => 'Card',
-
-                'mpesa',
-                'm-pesa',
-                'mobile money',
-                'mobilemoney',
-                'mobile money payment',
-                'ecocash',
-                'eco cash' => 'MobileWallet',
-
-                'coupon' => 'Coupon',
-
-                'credit' => 'Credit',
-
-                'bank transfer',
-                'banktransfer' => 'BankTransfer',
-
-                default => 'Other',
-            };
-
-            $payload['receiptPayments'][] = [
-                'moneyTypeCode' => $moneyTypeCode,
-                'paymentAmount' => round(
-                    (float) $payment->amount_paid,
-                    2
-                ),
-            ];
-        }
-
         /*
-         * Validate that receipt payments reconcile with receipt total.
+         * RSL-confirmed treatment for issued sales:
+         *
+         * The full sale value is represented as Credit in Lekuka,
+         * irrespective of local deposits or instalments. Those actual
+         * collections remain in Motebele POS and are never submitted
+         * to Lekuka as subsequent receipt payments.
+         *
+         * Do not create a local Payment record for this fiscal allocation.
          */
+        $payload['receiptPayments'] = [[
+            'moneyTypeCode' => 'Credit',
+            'paymentAmount' => round((float) $sale->total, 2),
+        ]];
+
         $paymentTotal = round(
-            collect($payload['receiptPayments'])
-                ->sum('paymentAmount'),
+            collect($payload['receiptPayments'])->sum('paymentAmount'),
             2
         );
 
         if ($paymentTotal !== $payload['receiptTotal']) {
             throw new \RuntimeException(
-                "Receipt payment total ({$paymentTotal}) does not match " .
+                "Lekuka Credit allocation ({$paymentTotal}) does not match " .
                 "receipt total ({$payload['receiptTotal']})."
             );
         }

@@ -398,6 +398,200 @@ class POS extends Page implements HasActions
             });
     }
 
+
+    public function laybyAction(): Action
+    {
+        return Action::make('layby')
+            ->label('Create Lay-by')
+            ->icon('heroicon-o-calendar-days')
+            ->color('warning')
+            ->modalHeading('Create Customer Lay-by')
+            ->modalDescription('The full sale value will be recorded, stock will be reserved, and only the initial deposit will be collected.')
+            ->modalWidth('2xl')
+            ->form([
+
+                Forms\Components\Placeholder::make('sale_total')
+                    ->label('Full Sale Value')
+                    ->content(fn () => 'M ' . number_format($this->total, 2)),
+
+                Forms\Components\TextInput::make('deposit')
+                    ->label('Initial Deposit')
+                    ->numeric()
+                    ->prefix('M')
+                    ->required()
+                    ->minValue(0.01)
+                    ->maxValue(fn () => max(0, round($this->total - 0.01, 2)))
+                    ->live(),
+
+                Forms\Components\Placeholder::make('outstanding')
+                    ->label('Outstanding Balance')
+                    ->content(function (Get $get) {
+                        $deposit = (float) ($get('deposit') ?? 0);
+
+                        return 'M ' . number_format(
+                            max(0, $this->total - $deposit),
+                            2
+                        );
+                    }),
+
+                Forms\Components\Select::make('payment_method_id')
+                    ->label('Deposit Payment Method')
+                    ->options(
+                        PaymentMethod::query()
+                            ->where('is_active', true)
+                            ->where(function ($query) {
+                                $query->whereNull('company_id')
+                                    ->orWhere('company_id', auth()->user()->company_id);
+                            })
+                            ->orderBy('sort_order')
+                            ->pluck('name', 'id')
+                    )
+                    ->required()
+                    ->searchable()
+                    ->live(),
+
+                Forms\Components\TextInput::make('amount_received')
+                    ->label('Cash Tendered (Optional)')
+                    ->numeric()
+                    ->prefix('M')
+                    ->minValue(0)
+                    ->visible(function (Get $get): bool {
+                        $method = PaymentMethod::find(
+                            $get('payment_method_id')
+                        );
+
+                        return (bool) ($method?->is_cash ?? false);
+                    }),
+
+                Forms\Components\TextInput::make('reference_number')
+                    ->label('Reference Number')
+                    ->visible(function (Get $get): bool {
+                        $method = PaymentMethod::find(
+                            $get('payment_method_id')
+                        );
+
+                        return (bool) ($method?->requires_reference ?? false);
+                    })
+                    ->required(function (Get $get): bool {
+                        $method = PaymentMethod::find(
+                            $get('payment_method_id')
+                        );
+
+                        return (bool) ($method?->requires_reference ?? false);
+                    }),
+
+            ])
+            ->action(function (array $data): void {
+
+                if (empty($this->cart)) {
+                    Notification::make()
+                        ->title('Your cart is empty.')
+                        ->danger()
+                        ->send();
+
+                    return;
+                }
+
+                try {
+
+                    // A lay-by must belong to a registered customer.
+                    $customer = Customer::query()
+                        ->where('id', $this->customerId)
+                        ->where('customer_code', '!=', 'WALK-IN')
+                        ->first();
+
+                    if (! $customer) {
+                        throw new \InvalidArgumentException(
+                            'Please select a registered customer before creating a lay-by.'
+                        );
+                    }
+
+                    $deposit = round((float) $data['deposit'], 2);
+
+                    if ($deposit <= 0 || $deposit >= $this->total) {
+                        throw new \InvalidArgumentException(
+                            'The deposit must be greater than zero and less than the full sale value.'
+                        );
+                    }
+
+                    $paymentMethod = PaymentMethod::query()
+                        ->where('is_active', true)
+                        ->where(function ($query) {
+                            $query->whereNull('company_id')
+                                ->orWhere('company_id', auth()->user()->company_id);
+                        })
+                        ->findOrFail($data['payment_method_id']);
+
+                    $payments = [[
+                        'payment_method_id' => $paymentMethod->id,
+                        'amount_paid' => $deposit,
+                        'amount_received' => filled($data['amount_received'] ?? null)
+                            ? (float) $data['amount_received']
+                            : $deposit,
+                        'reference_number' => $data['reference_number'] ?? null,
+                        'remarks' => 'Initial lay-by deposit',
+                    ]];
+
+                    $sale = app(SalesService::class)->createLayby(
+                        cart: $this->cart,
+                        customerId: $customer->id,
+                        payments: $payments,
+                        cashier: auth()->user(),
+                    );
+
+                    $this->completedSale = [
+                        'id' => $sale->id,
+                        'sale_number' => $sale->sale_number,
+                        'receipt_no' => null,
+                        'total' => (float) $sale->total,
+                        'paid' => (float) $sale->amount_paid,
+                        'balance' => round(
+                            (float) $sale->total - (float) $sale->amount_paid,
+                            2
+                        ),
+                        'change' => (float) $sale->change,
+                        'sale_type' => 'layby',
+                    ];
+
+                    $this->clearCart();
+
+                    Notification::make()
+                        ->title('Lay-by created successfully')
+                        ->body(
+                            'Reference: ' . $sale->sale_number .
+                            '. Outstanding balance: M ' .
+                            number_format($this->completedSale['balance'], 2)
+                        )
+                        ->success()
+                        ->persistent()
+                        ->send();
+
+                    $this->showSaleCompletedModal = true;
+
+                } 
+                catch (\Illuminate\Validation\ValidationException $e) {
+                    throw $e;
+                }
+                catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error('Lay-by creation failed', [
+                        'message' => $e->getMessage(),
+                        'file' => $e->getFile(),
+                        'line' => $e->getLine(),
+                        'trace' => $e->getTraceAsString(),
+                        'customer_id' => $this->customerId,
+                        'cart' => $this->cart,
+                    ]);
+
+                    \Filament\Notifications\Notification::make()
+                        ->title('Unable to create lay-by')
+                        ->body('An unexpected error occurred. Check the application log for details.')
+                        ->danger()
+                        ->send();
+                }
+            });
+    }
+
+
     public function checkoutAction(): Action
     {
         return Action::make('checkout')
@@ -438,7 +632,7 @@ class POS extends Page implements HasActions
                             ->columnSpan(1),
 
                         Forms\Components\TextInput::make('amount_received')
-                            ->label('Cash Received')
+                            ->label('Cash Tendered (Optional)')
                             ->numeric()
                             ->prefix('M')
                             ->minValue(0)
